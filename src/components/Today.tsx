@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { readImage } from '../ai'
+import { readImage, readSupp, type SuppResult } from '../ai'
 import { quoteOfDay } from '../quotes'
 import {
   addMeal,
   addSupp,
   addWater,
+  getCups,
   getFavMeals,
   getMeals,
   getSupps,
@@ -13,7 +14,9 @@ import {
   monthDelta,
   putPhoto,
   putWeight,
+  patchSupp,
   removeSupp,
+  setCups,
   shrink,
   streak,
   suppTaken,
@@ -23,11 +26,10 @@ import {
   toKey,
   uid,
   waterOf,
+  WATER_GOAL,
   weekSessionDays,
 } from '../store'
-import { Icon, Shot, useCamera, usePhotoUrl } from './ui'
-
-const CUPS = [200, 350, 500]
+import { Icon, Shot, usePicker, usePhotoUrl } from './ui'
 
 function PlateRing({ done }: { done: boolean[] }) {
   const R = 74
@@ -62,7 +64,12 @@ type Pending = { photo?: string; kg: string; reading: boolean; read?: boolean }
 
 export default function Today({ rev, onChange }: { rev: number; onChange: () => void }) {
   const [pending, setPending] = useState<Pending | null>(null)
-  const [suppName, setSuppName] = useState('')
+  const [suppInput, setSuppInput] = useState('')
+  const [reading, setReading] = useState(false)
+  const [draft, setDraft] = useState<(SuppResult & { id?: string }) | null>(null)
+  const [openSupp, setOpenSupp] = useState<string | null>(null)
+  const [cupEdit, setCupEdit] = useState<string | null>(null)
+  const [freeMl, setFreeMl] = useState('')
   const [hint, setHint] = useState(false)
 
   const weights = useMemo(() => getWeights(), [rev])
@@ -72,6 +79,7 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
   const md = useMemo(() => monthDelta(), [rev])
   const ml = useMemo(() => waterOf(), [rev])
   const supps = useMemo(() => getSupps(), [rev])
+  const cups = useMemo(() => getCups(), [rev])
   const favs = useMemo(() => getFavMeals(), [rev])
   const quote = useMemo(() => quoteOfDay(), [])
 
@@ -90,7 +98,7 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
 
   const latest = weights.at(-1)
 
-  const weightCam = useCamera(async (file) => {
+  const weightPick = usePicker(async (file) => {
     const blob = await shrink(file)
     const id = await putPhoto(blob)
     setPending({ photo: id, kg: latest ? latest.kg.toFixed(1) : '', reading: true })
@@ -100,7 +108,7 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
     )
   })
 
-  const mealCam = useCamera(async (file) => {
+  const mealPick = usePicker(async (file) => {
     const blob = await shrink(file)
     const id = await putPhoto(blob)
     const mealId = uid()
@@ -173,30 +181,35 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
         {days > 1 && <div className="streak">{days}日つづけて記録中</div>}
 
         <div className="row" style={{ marginTop: 16 }}>
-          <button className="btn brass" onClick={weightCam.open}>
-            体重を撮る
+          <button className="btn brass" onClick={weightPick.open}>
+            体重を記録
           </button>
-          <button className="btn" onClick={mealCam.open}>
-            食事を撮る
+          <button className="btn" onClick={mealPick.open}>
+            食事を記録
           </button>
         </div>
-        {weightCam.input}
-        {mealCam.input}
+        {weightPick.input}
+        {mealPick.input}
       </div>
 
       <div className="card">
         <div className="label">
-          きょうの水分<span className="r">{ml >= 2000 ? '2L 到達' : ''}</span>
+          きょうの水分
+          <span className="r">
+            <button className="mini" onClick={() => setCupEdit(cups.join(', '))}>
+              量を変える
+            </button>
+          </span>
         </div>
         <div className="water">
           <span className="v">{(ml / 1000).toFixed(1)}</span>
           <span className="u">L</span>
           <span className="bar">
-            <i style={{ width: `${Math.min(100, (ml / 2000) * 100)}%` }} />
+            <i style={{ width: `${Math.min(100, (ml / WATER_GOAL) * 100)}%` }} />
           </span>
         </div>
         <div className="chips">
-          {CUPS.map((c) => (
+          {cups.map((c) => (
             <button
               key={c}
               className="chip"
@@ -212,11 +225,11 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
           <button
             className="chip q"
             onClick={() => {
-              addWater(-200)
+              addWater(-(cups[0] ?? 200))
               onChange()
             }}
           >
-            −200
+            −{cups[0] ?? 200}
           </button>
         </div>
       </div>
@@ -225,67 +238,114 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
         <div className="label">きょうのサプリ</div>
         {supps.length === 0 ? (
           <p className="empty" style={{ padding: '6px 0 14px' }}>
-            飲んでいるものを登録すると、
+            商品URLか名前を入れて登録すると、
             <br />
             毎日ワンタップで記録できます。
           </p>
         ) : (
-          supps.map((s) => {
-            const on = suppTaken(s.id)
+          supps.map((sp) => {
+            const on = suppTaken(sp.id)
+            const open = openSupp === sp.id
             return (
-              <button
-                key={s.id}
-                className="supp"
-                aria-pressed={on}
-                onClick={() => {
-                  toggleSupp(s.id)
-                  navigator.vibrate?.(12)
-                  onChange()
-                }}
-              >
-                <span className="dot">{on ? '✓' : ''}</span>
-                <span className="nm">{s.name}</span>
-                <span
-                  className="x"
-                  role="button"
-                  aria-label={`${s.name}を削除`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (confirm(`${s.name} を登録から外しますか？`)) {
-                      removeSupp(s.id)
-                      onChange()
-                    }
+              <div key={sp.id}>
+                <button
+                  className="supp"
+                  aria-pressed={on}
+                  onClick={() => {
+                    toggleSupp(sp.id)
+                    navigator.vibrate?.(12)
+                    onChange()
                   }}
                 >
-                  ✕
-                </span>
-              </button>
+                  <span className="dot">{on ? '✓' : ''}</span>
+                  <span className="nm">
+                    {sp.name}
+                    {sp.serving && <em className="sv"> {sp.serving}</em>}
+                  </span>
+                  <span
+                    className="x"
+                    role="button"
+                    aria-label={`${sp.name}の詳細`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setOpenSupp(open ? null : sp.id)
+                    }}
+                  >
+                    {open ? '閉じる' : '成分'}
+                  </span>
+                </button>
+                {open && (
+                  <div className="ingr">
+                    {sp.ingredients?.length ? (
+                      <ul>
+                        {sp.ingredients.map((g) => (
+                          <li key={g.name}>
+                            <span>{g.name}</span>
+                            <b>{g.amount || '—'}</b>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="empty" style={{ padding: '4px 0 10px' }}>
+                        成分の記録はまだありません。
+                      </p>
+                    )}
+                    <div className="row">
+                      <button
+                        className="btn ghost"
+                        onClick={() => setDraft({ ...sp, id: sp.id })}
+                      >
+                        編集する
+                      </button>
+                      <button
+                        className="btn ghost"
+                        onClick={() => {
+                          if (confirm(`${sp.name} を登録から外しますか？`)) {
+                            removeSupp(sp.id)
+                            setOpenSupp(null)
+                            onChange()
+                          }
+                        }}
+                      >
+                        登録を外す
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )
           })
         )}
         <div className="addrow">
           <input
-            value={suppName}
-            placeholder="プロテイン、ビタミンDなど"
-            onChange={(e) => setSuppName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                addSupp(suppName)
-                setSuppName('')
-                onChange()
-              }
-            }}
+            value={suppInput}
+            placeholder="商品URLを貼る、または名前"
+            onChange={(e) => setSuppInput(e.target.value)}
           />
           <button
-            onClick={() => {
-              addSupp(suppName)
-              setSuppName('')
-              onChange()
+            disabled={reading || !suppInput.trim()}
+            onClick={async () => {
+              const v = suppInput.trim()
+              if (!v) return
+              const looksUrl = /^https?:\/\//.test(v)
+              setReading(true)
+              const r = await readSupp(v)
+              setReading(false)
+              if (r?.name) {
+                setDraft({ ...r, url: looksUrl ? v : undefined })
+              } else {
+                // 読み取れなければ、入力をそのまま名前として下書きにする
+                setDraft({ name: looksUrl ? '' : v, ingredients: [], url: looksUrl ? v : undefined })
+              }
+              setSuppInput('')
             }}
           >
-            登録
+            {reading ? '調査中…' : '登録'}
           </button>
         </div>
+        <p className="fine">
+          URLからは商品を検索して成分表を組み立てます。中身は必ずラベルで確認してください。
+        </p>
       </div>
 
       {favs.length > 0 && (
@@ -345,6 +405,111 @@ export default function Today({ rev, onChange }: { rev: number; onChange: () => 
           >
             ×
           </button>
+        </div>
+      )}
+
+      {cupEdit !== null && (
+        <div className="scrim" onClick={() => setCupEdit(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <h3>ボタンの量を決める</h3>
+            <div className="addrow" style={{ marginTop: 0 }}>
+              <input
+                autoFocus
+                inputMode="numeric"
+                value={cupEdit}
+                placeholder="200, 350, 500"
+                onChange={(e) => setCupEdit(e.target.value)}
+              />
+            </div>
+            <p className="fine">カンマ区切りでml。最大5つまで。</p>
+            <div className="addrow">
+              <input
+                inputMode="numeric"
+                value={freeMl}
+                placeholder="いま飲んだ量を直接入れる"
+                onChange={(e) => setFreeMl(e.target.value)}
+              />
+              <button
+                onClick={() => {
+                  const n = parseInt(freeMl, 10)
+                  if (Number.isFinite(n) && n > 0) {
+                    addWater(n)
+                    setFreeMl('')
+                    setCupEdit(null)
+                    onChange()
+                  }
+                }}
+              >
+                足す
+              </button>
+            </div>
+            <button
+              className="btn brass wide"
+              style={{ marginTop: 16 }}
+              onClick={() => {
+                setCups(cupEdit.split(/[,、\s]+/).map((x) => parseInt(x, 10)))
+                setCupEdit(null)
+                onChange()
+              }}
+            >
+              保存する
+            </button>
+            <button className="btn ghost wide" onClick={() => setCupEdit(null)}>
+              やめる
+            </button>
+          </div>
+        </div>
+      )}
+
+      {draft && (
+        <div className="scrim" onClick={() => setDraft(null)}>
+          <div className="sheet scroll" onClick={(e) => e.stopPropagation()}>
+            <h3>{draft.id ? 'サプリを編集' : 'この内容で登録しますか？'}</h3>
+            <div className="addrow" style={{ marginTop: 0 }}>
+              <input
+                value={draft.name ?? ''}
+                placeholder="商品名"
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
+            </div>
+            <div className="addrow">
+              <input
+                value={draft.serving ?? ''}
+                placeholder="1回の目安（例: 2粒）"
+                onChange={(e) => setDraft({ ...draft, serving: e.target.value })}
+              />
+            </div>
+            {!!draft.ingredients?.length && (
+              <div className="ingr" style={{ paddingTop: 12 }}>
+                <ul>
+                  {draft.ingredients.map((g) => (
+                    <li key={g.name}>
+                      <span>{g.name}</span>
+                      <b>{g.amount || '—'}</b>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {draft.note && <p className="fine">{draft.note}</p>}
+            <button
+              className="btn brass wide"
+              style={{ marginTop: 16 }}
+              disabled={!draft.name?.trim()}
+              onClick={() => {
+                const { id, name, brand, serving, ingredients, url } = draft
+                if (id) patchSupp(id, { name: name!.trim(), brand, serving, ingredients, url })
+                else addSupp(name!.trim(), { brand, serving, ingredients, url })
+                setDraft(null)
+                onChange()
+              }}
+            >
+              {draft.id ? '保存する' : '登録する'}
+            </button>
+            <button className="btn ghost wide" onClick={() => setDraft(null)}>
+              やめる
+            </button>
+          </div>
         </div>
       )}
 

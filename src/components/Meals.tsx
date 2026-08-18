@@ -15,14 +15,14 @@ import {
   uid,
   logFavMeal,
 } from '../store'
-import { Icon, useCamera, usePhotoUrl } from './ui'
+import { Icon, usePicker, usePhotoUrl } from './ui'
 
 export default function Meals({ rev, onChange }: { rev: number; onChange: () => void }) {
   const meals = useMemo(() => getMeals(), [rev])
   const favs = useMemo(() => getFavMeals(), [rev])
   const [naming, setNaming] = useState<{ id: string; name: string } | null>(null)
 
-  const cam = useCamera(async (file) => {
+  const cam = usePicker(async (file) => {
     const blob = await shrink(file)
     const id = await putPhoto(blob)
     const mealId = uid()
@@ -44,7 +44,7 @@ export default function Meals({ rev, onChange }: { rev: number; onChange: () => 
   return (
     <>
       <button className="btn brass wide" onClick={cam.open}>
-        食事を撮る
+        食事を記録
       </button>
       {cam.input}
 

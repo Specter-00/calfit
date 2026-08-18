@@ -10,7 +10,15 @@ export type Meal = {
 export type Session = { id: string; d: string; part: string; mode: string }
 export type Lift = { d: string; ex: string; kg: number; reps: number }
 export type Water = { d: string; ml: number }
-export type Supp = { id: string; name: string }
+export type SuppIngredient = { name: string; amount?: string }
+export type Supp = {
+  id: string
+  name: string
+  brand?: string
+  serving?: string
+  ingredients?: SuppIngredient[]
+  url?: string
+}
 export type FavMeal = { id: string; name: string }
 
 const K = {
@@ -22,6 +30,7 @@ const K = {
   sp: 'calfit.supps',
   spl: 'calfit.supplog',
   fm: 'calfit.favmeals',
+  cu: 'calfit.cups',
 }
 
 function load<T>(key: string): T[] {
@@ -104,10 +113,21 @@ export function addWater(ml: number, d = today()) {
 
 /* ---------- サプリ（登録＝ブックマーク／毎日タップで記録） ---------- */
 export const getSupps = () => load<Supp>(K.sp)
-export function addSupp(name: string) {
+export function addSupp(name: string, extra: Partial<Supp> = {}) {
   const n = name.trim()
-  if (!n || getSupps().some((s) => s.name === n)) return
-  save(K.sp, [...getSupps(), { id: uid(), name: n }])
+  if (!n) return
+  const dup = getSupps().find((s) => s.name === n)
+  if (dup) {
+    patchSupp(dup.id, extra)
+    return
+  }
+  save(K.sp, [...getSupps(), { id: uid(), name: n, ...extra }])
+}
+export function patchSupp(id: string, patch: Partial<Supp>) {
+  save(
+    K.sp,
+    getSupps().map((s) => (s.id === id ? { ...s, ...patch } : s)),
+  )
 }
 export function removeSupp(id: string) {
   save(
@@ -123,6 +143,27 @@ export function toggleSupp(id: string, d = today()) {
   const hit = log.some((l) => l.d === d && l.id === id)
   save(K.spl, hit ? log.filter((l) => !(l.d === d && l.id === id)) : [...log, { d, id }])
 }
+
+/* ---------- 水分のカスタム量 ---------- */
+export const DEFAULT_CUPS = [200, 350, 500]
+export function getCups(): number[] {
+  try {
+    const raw = localStorage.getItem(K.cu)
+    const v = raw ? (JSON.parse(raw) as number[]) : null
+    return Array.isArray(v) && v.length ? v : DEFAULT_CUPS
+  } catch {
+    return DEFAULT_CUPS
+  }
+}
+export function setCups(list: number[]) {
+  const clean = [...new Set(list.filter((n) => Number.isFinite(n) && n > 0 && n <= 3000))]
+    .sort((a, b) => a - b)
+    .slice(0, 5)
+  localStorage.setItem(K.cu, JSON.stringify(clean.length ? clean : DEFAULT_CUPS))
+}
+
+/** 1日の目標水分量（バーの満タン） */
+export const WATER_GOAL = 2000
 
 /* ---------- よく食べるもの（ブックマーク） ---------- */
 export const getFavMeals = () => load<FavMeal>(K.fm)
@@ -265,6 +306,7 @@ export function exportJson() {
       supps: getSupps(),
       supplog: getSuppLog(),
       favmeals: getFavMeals(),
+      cups: getCups(),
     },
     null,
     2,
@@ -284,4 +326,5 @@ export function importJson(text: string) {
   ]
   for (const [key, val] of pairs)
     if (Array.isArray(val)) localStorage.setItem(key, JSON.stringify(val))
+  if (Array.isArray(j.cups)) setCups(j.cups as number[])
 }

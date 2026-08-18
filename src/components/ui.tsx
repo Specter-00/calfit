@@ -32,8 +32,11 @@ export function Shot({ id, name, tag }: { id?: string; name?: string; tag?: stri
   )
 }
 
-/** カメラ（またはライブラリ）を開くための隠しinput */
-export function useCamera(onPick: (file: File) => void) {
+/**
+ * 写真を選ぶための隠しinput。
+ * capture を付けていないので、端末が「写真を撮る／ライブラリから選ぶ」を出してくれます。
+ */
+export function usePicker(onPick: (file: File) => void) {
   const ref = useRef<HTMLInputElement>(null)
   const input = (
     <input
@@ -41,7 +44,6 @@ export function useCamera(onPick: (file: File) => void) {
       className="hidden-input"
       type="file"
       accept="image/*"
-      capture="environment"
       onChange={(e) => {
         const f = e.target.files?.[0]
         e.target.value = ''

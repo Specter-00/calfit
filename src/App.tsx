@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import Meals from './components/Meals'
+import Splash from './components/Splash'
 import Today from './components/Today'
 import Train from './components/Train'
 import Trend from './components/Trend'
@@ -15,6 +16,8 @@ const TABS: { id: Tab; label: string; icon: JSX.Element }[] = [
 ]
 
 export default function App() {
+  const [splash, setSplash] = useState(true)
+  const hideSplash = useCallback(() => setSplash(false), [])
   const [tab, setTab] = useState<Tab>('today')
   const [rev, setRev] = useState(0)
   const refresh = () => setRev((n) => n + 1)
@@ -24,6 +27,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {splash && <Splash onDone={hideSplash} />}
       <header className="head">
         <span className="brand">
           cal<b>fit</b>

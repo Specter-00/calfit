@@ -26,3 +26,31 @@ export async function readImage(blob: Blob, kind: 'weight' | 'meal'): Promise<Re
     return null
   }
 }
+
+export type SuppResult = {
+  name?: string
+  brand?: string
+  serving?: string
+  ingredients?: { name: string; amount?: string }[]
+  note?: string
+  url?: string
+}
+
+/**
+ * 商品URL（またはサプリ名）から成分を整理する。
+ * サーバー側でウェブ検索して組み立てるため、APIキー未設定なら null。
+ */
+export async function readSupp(input: string): Promise<SuppResult | null> {
+  try {
+    const r = await fetch('/api/supp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input }),
+    })
+    if (!r.ok) return null
+    const j = (await r.json()) as SuppResult & { error?: string }
+    return j.error ? null : j
+  } catch {
+    return null
+  }
+}
